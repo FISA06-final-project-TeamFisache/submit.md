@@ -214,7 +214,7 @@ public void consume(List<String> messages) {
 }
 ```
 
-- **코드 링크**: [backend/docs/kafka-exp/](backend/docs/kafka-exp/)
+- **코드 링크**: [backend/docs/kafka-exp/](https://github.com/FISA06-final-project-TeamFisache/backend/tree/main/docs/kafka-exp)
 
 ---
 
