@@ -73,7 +73,7 @@ LangGraph `Send` API로 흐름별 서브그래프를 **Fan-out 병렬 실행** �
 | 1 | **LangGraph PEV 패턴** | Planner가 투자 흐름을 설계하면 `Send`로 각 흐름을 분기해 Executor·Verifier를 **흐름별 병렬 실행**합니다. 단일 LLM 호출로 전체를 처리하는 대신 흐름을 독립 서브그래프로 분리해 지연 시간을 단축합니다. |
 | 2 | **LangGraph Plan-Reflect 루프** | Plan이 배분안을 제출하면 Reflect가 분산 배분·투자금 허용 범위·용도-계좌 불일치 등을 심사해 문제가 있으면 `feedback`을 담아 Plan으로 되돌립니다. 최대 2회 재계획으로 LLM 출력의 구조적 오류를 **자동 교정**합니다. |
 | 3 | **HRP(계층적 위험 균형) 비중 최적화** | 에이전트가 상품 비중을 추천하는 대신 **상관관계 기반 계층적 클러스터링**으로 ETF 비중을 산출합니다. 종목별 위험 분산을 통해 안정적인 포트폴리오 구성이 가능합니다. |
-| 4 | **Kafka 컨슈머 4단계 성능·정합성 개선** | 단건 처리(Baseline ~301 msg/s)에서 출발해 멱등 적재·재처리 토픽·DB 재계산(Phase 1 정합성), 배치 INSERT + poll 단위 단일 TX로 DB 라운드트립 2,000→4(Phase 2), `max-poll-records=1000` + `concurrency=3` 스윕(Phase 3)으로 최종 **~1,486 msg/s(약 5배)** 달성. 정합성 통합테스트 4개 전부 green. |
+| 4 | **Kafka 컨슈머 4단계 성능·정합성 개선** | 단건 처리(Baseline ~301 msg/s)에서 출발해 멱등 적재·재처리 토픽·DB 재계산(Phase 1 정합성), 배치 INSERT + poll 단위 단일 TX로 DB 라운드트립 2,000→4(Phase 2), `max-poll-records=2000` + `concurrency=6` 스윕(Phase 4)으로 최종 **~3,273 msg/s(약 10.7배)** 달성. 정합성 통합테스트 4개 전부 green. |
 | 5 | **ELK + Prometheus/Grafana 이중 모니터링** | 비즈니스 로그(Kafka `service-logs` → Logstash → Elasticsearch 일별 인덱스 → Kibana)와 시스템 메트릭(Spring Boot·FastAPI → Prometheus 15s 스크랩 → Grafana: RPS·에러율·응답시간·이체 성공률)을 채널별로 분리해 수집합니다. |
 
 ---
@@ -193,9 +193,9 @@ async def propose_mini_challenge(req: MiniChallengeRequest) -> MiniChallengeResp
   | Phase 0 (Baseline) | 단건 처리 / 단일 스레드 | ~301 msg/s | 병목 및 정합성 약점 측정 |
   | Phase 1 (Resilience) | `event_id` 멱등 적재 + 급여 재처리 토픽(DLT) + 챌린지 DB 재계산 | ~248 msg/s | 중복 행 0, 급여 유실 0, 챌린지 오차 자가복구 — 통합테스트 4개 green |
   | Phase 2 (Batch) | `@KafkaListener(batch=true)` + 2-레이어 dedup + `saveAll` 배치 INSERT + poll 단위 단일 TX | 회복 목표 | DB 라운드트립 2,000 ops → 4 ops (poll 500건 기준) |
-  | Phase 3 (Tuning) | `max-poll-records=1000` + `partitions=3` + `concurrency=3` 스윕 | **~1,486 msg/s** | Baseline 대비 **약 5배**, concurrency=6 은 DB 경합으로 역전 확인 |
+  | Phase 3,4 (Tuning) | `max-poll-records=2000` + `partitions=6` + `concurrency=6` 스윕 | **~3,274 msg/s** | Baseline 대비 **약 10.7배**, concurrency=6 은 DB 경합으로 역전 확인 |
 
-  Phase 1의 `-18%` 처리량 하락(멱등 적재 도입 비용)을 Phase 2 배치 insert로 회복하고, Phase 3 파라미터 스윕으로 최적값(`mpr=1000`, `concurrency=3`)을 수치로 확정했습니다. `concurrency=6` 실험에서 PostgreSQL 배치 INSERT 경합으로 persist p50이 0.19s → 1.14s로 6배 폭증해 역전되는 현상을 검증했습니다.
+  Phase 1의 `-18%` 처리량 하락(멱등 적재 도입 비용)을 Phase 2 배치 insert로 회복하고, Phase 4 파라미터 스윕으로 최적값(`mpr=2000`, `concurrency=6`)을 수치로 확정했습니다. `concurrency=6` 실험에서 PostgreSQL 배치 INSERT 경합으로 persist p50이 0.19s → 1.14s로 6배 폭증해 역전되는 현상을 검증했습니다.
 
 - **핵심 코드 (Phase 2 배치 컨슈머)**:
 
